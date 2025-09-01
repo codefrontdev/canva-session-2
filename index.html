@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Canvas Drawing App</title>
+    <style>
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+      body {
+        height: 100vh;
+        background: #000;
+        font-family: sans-serif;
+        color: #fff;
+      }
+      .container {
+        display: flex;
+        height: 100%;
+        background: #8c2c2c;
+      }
+      .sidebar {
+        width: 200px;
+        border-right: 1px solid #fff;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        padding: 20px 0;
+        gap: 10px;
+      }
+      ul {
+        list-style: none;
+        padding: 0;
+      }
+      li {
+        background: #000;
+        padding: 6px 12px;
+        margin-bottom: 8px;
+        text-align: center;
+        cursor: pointer;
+        transition: background 0.2s;
+      }
+      li:hover {
+        background: #222;
+      }
+      .color-picker {
+        margin-bottom: 10px;
+      }
+      .content {
+        flex: 1;
+        display: flex;
+        justify-content: center;
+        align-items: center;
+      }
+      canvas {
+        width: 500px;
+        height: 400px;
+        border: 1px dashed #fff;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="container">
+      <div class="sidebar">
+        <input
+          type="color"
+          id="colorPicker"
+          class="color-picker"
+          value="#ff0000"
+        />
+        <ul>
+          <li id="new">New</li>
+          <li id="undo">Undo</li>
+          <li id="clear">Clear</li>
+          <li id="save">Save as PNG</li>
+          <li id="repeat">Repeat Last</li>
+        </ul>
+      </div>
+      <div class="content" id="canvas-area"></div>
+    </div>
+
+    <script>
+      const canvasArea = document.getElementById("canvas-area");
+      const colorPicker = document.getElementById("colorPicker");
+      const newBtn = document.getElementById("new");
+      const undoBtn = document.getElementById("undo");
+      const clearBtn = document.getElementById("clear");
+      const saveBtn = document.getElementById("save");
+      const repeatBtn = document.getElementById("repeat");
+
+      let canvas, ctx;
+      let shapes = [];
+      let isDrawing = false;
+      let isDragging = false;
+      let currentShape = null;
+      let selectedShape = null;
+      let lastShape = null;
+      let dragOffset = { x: 0, y: 0 };
+      const radius = 10;
+
+      newBtn.addEventListener("click", createCanvas);
+      undoBtn.addEventListener("click", handleUndo);
+      clearBtn.addEventListener("click", handleClear);
+      saveBtn.addEventListener("click", handleSave);
+      repeatBtn.addEventListener("click", handleRepeat);
+
+      function createCanvas() {
+        canvas = document.createElement("canvas");
+        canvas.width = 500;
+        canvas.height = 400;
+        canvasArea.innerHTML = "";
+        canvasArea.appendChild(canvas);
+        ctx = canvas.getContext("2d");
+        shapes = [];
+        selectedShape = null;
+        lastShape = null;
+        setupEvents();
+      }
+
+      function setupEvents() {
+        canvas.addEventListener("mousedown", (e) => {
+          const { x, y } = getMousePos(e);
+          const shapeAtPoint = getShapeAt(x, y);
+          if (shapeAtPoint && shapeAtPoint.closed) {
+            selectedShape = shapeAtPoint;
+            isDragging = true;
+            const first = selectedShape.points[0];
+            dragOffset = { x: x - first.x, y: y - first.y };
+            return;
+          }
+
+          isDrawing = true;
+          let found = false;
+
+          for (const shape of shapes) {
+            if (shape.closed) continue;
+
+            const first = shape.points[0];
+            const last = shape.points.at(-1);
+            const distToStart = distance(x, y, first.x, first.y);
+            const distToEnd = distance(x, y, last.x, last.y);
+
+            if (distToStart < radius || distToEnd < radius) {
+              currentShape = shape;
+
+              // قرر إن كنا نرسم من البداية أو النهاية
+              if (distToStart < distToEnd) {
+                shape.points.unshift({ x: first.x, y: first.y }); // ثبت البداية
+                shape.points.unshift({ x, y });
+                currentShape.extendFrom = "start";
+              } else {
+                shape.points.push({ x: last.x, y: last.y }); // ثبت النهاية
+                shape.points.push({ x, y });
+                currentShape.extendFrom = "end";
+              }
+
+              found = true;
+              break;
+            }
+          }
+
+          if (!found) {
+            currentShape = {
+              points: [{ x, y }],
+              closed: false,
+              color: colorPicker.value,
+              extendFrom: null,
+            };
+            shapes.push(currentShape);
+          }
+
+          redraw();
+        });
+
+        canvas.addEventListener("mousemove", (e) => {
+          const { x, y } = getMousePos(e);
+
+          if (isDragging && selectedShape) {
+            const dx = x - dragOffset.x - selectedShape.points[0].x;
+            const dy = y - dragOffset.y - selectedShape.points[0].y;
+            selectedShape.points = selectedShape.points.map((p) => ({
+              x: p.x + dx,
+              y: p.y + dy,
+            }));
+            dragOffset = {
+              x: x - selectedShape.points[0].x,
+              y: y - selectedShape.points[0].y,
+            };
+            redraw();
+            return;
+          }
+
+          if (!isDrawing || !currentShape) return;
+          currentShape.points.push({ x, y });
+          redraw();
+        });
+
+        canvas.addEventListener("mouseup", () => {
+          isDrawing = false;
+          isDragging = false;
+
+          if (currentShape && currentShape.points.length >= 3) {
+            const first = currentShape.points[0];
+            const last = currentShape.points.at(-1);
+
+            // إذا نكمل من البداية، أغلق عند الاقتراب من النهاية والعكس
+            if (
+              currentShape.extendFrom === "start" &&
+              distance(last.x, last.y, first.x, first.y) < radius
+            ) {
+              currentShape.closed = true;
+              lastShape = JSON.parse(JSON.stringify(currentShape));
+            } else if (
+              currentShape.extendFrom === "end" &&
+              distance(first.x, first.y, last.x, last.y) < radius
+            ) {
+              currentShape.closed = true;
+              lastShape = JSON.parse(JSON.stringify(currentShape));
+            }
+          }
+
+          currentShape = null;
+          redraw();
+        });
+
+        canvas.addEventListener("mouseout", () => {
+          isDrawing = false;
+          isDragging = false;
+        });
+      }
+
+      function getMousePos(e) {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: e.clientX - rect.left,
+          y: e.clientY - rect.top,
+        };
+      }
+
+      function redraw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        for (const shape of shapes) {
+          if (shape.points.length < 2) continue;
+          ctx.beginPath();
+          ctx.moveTo(shape.points[0].x, shape.points[0].y);
+          for (let i = 1; i < shape.points.length; i++) {
+            ctx.lineTo(shape.points[i].x, shape.points[i].y);
+          }
+          if (shape.closed) {
+            ctx.closePath();
+            ctx.fillStyle = shape.color || "rgba(255,0,0,0.2)";
+            ctx.fill();
+          }
+          ctx.strokeStyle = "#fff";
+          ctx.stroke();
+        }
+      }
+
+      function distance(x1, y1, x2, y2) {
+        return Math.hypot(x2 - x1, y2 - y1);
+      }
+
+      function handleUndo() {
+        if (!currentShape || currentShape.points.length === 0) return;
+        currentShape.points.pop();
+        redraw();
+      }
+
+      function handleClear() {
+        shapes = [];
+        currentShape = null;
+        selectedShape = null;
+        redraw();
+      }
+
+      function handleSave() {
+        const link = document.createElement("a");
+        link.download = "drawing.png";
+        link.href = canvas.toDataURL("image/png");
+        link.click();
+      }
+
+      function handleRepeat() {
+        if (!lastShape) return;
+        const repeated = JSON.parse(JSON.stringify(lastShape));
+        
+        repeated.points = repeated.points.map((p) => ({
+          x: p.x + 10,
+          y: p.y + 10,
+        }));
+        shapes.push(repeated);
+        redraw();
+      }
+
+      function getShapeAt(x, y) {
+        for (const shape of shapes) {
+          if (!shape.closed) continue;
+          if (pointInPolygon({ x, y }, shape.points)) return shape;
+        }
+        return null;
+      }
+
+      function pointInPolygon(point, vs) {
+        let x = point.x,
+          y = point.y;
+        let inside = false;
+        for (let i = 0, j = vs.length - 1; i < vs.length; j = i++) {
+          let xi = vs[i].x,
+            yi = vs[i].y;
+          let xj = vs[j].x,
+            yj = vs[j].y;
+          let intersect =
+            yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi;
+          if (intersect) inside = !inside;
+        }
+        return inside;
+      }
+
+      // Initialize first canvas
+      createCanvas();
+    </script>
+  </body>
+</html>
